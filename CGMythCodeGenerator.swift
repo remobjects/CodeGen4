@@ -11,7 +11,15 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 		StatementTerminator = ";"
 	}
 
+	// Myth requires named block types. Keep imported callback signatures local to one unit.
+	private var callbackNames: Dictionary<String, String>?
+	private var callbackDeclarations = List<String>()
+	private var callbackIndex = 0
+
 	override func generateHeader() {
+		callbackNames = Dictionary<String, String>()
+		callbackDeclarations.RemoveAll()
+		callbackIndex = 0
 		AppendLine("version 1;")
 		super.generateHeader()
 		if let namespace = currentUnit.Namespace {
@@ -19,6 +27,15 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 			Append(namespace.Name)
 			AppendLine(";")
 		}
+	}
+
+	override func generateFooter() {
+		for declaration in callbackDeclarations {
+			AppendLine(declaration)
+		}
+		callbackNames = nil
+		callbackDeclarations.RemoveAll()
+		super.generateFooter()
 	}
 
 	override func generateImport(_ imp: CGImport) {
@@ -57,22 +74,112 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 		Append(name)
 	}
 
-	private func generateTypeStart(_ type: CGClassOrStructTypeDefinition, isInterface: Boolean) {
-		Append("type ")
-		Append(type.Name)
+	private func generateTypeName(_ type: CGTypeDefinition) {
+		generateDeclaredName(type.Name)
 		if type.GenericParameters.Count > 0 {
 			Append("<")
 			helpGenerateCommaSeparatedList(type.GenericParameters) { self.Append($0.Name) }
 			Append(">")
 		}
+	}
+
+	private func generateTypePrefix(_ type: CGTypeDefinition) {
+		Append("type ")
+		generateTypeName(type)
 		Append(": ")
 		switch type.Visibility {
 			case .Unit: Append("file ")
 			case .Assembly: Append("internal ")
 			default: Append("public ")
 		}
+	}
+
+	override func generateAliasType(_ type: CGTypeAliasDefinition) {
+		if let callback = type.ActualType as? CGInlineBlockTypeReference {
+			generateTypePrefix(type)
+			generateBlockSignature(callback.Block)
+			AppendLine(";")
+		} else {
+			// Myth v1 can use imported aliases but has no alias declaration syntax.
+			Append("// alias ")
+			generateTypeName(type)
+			Append(" = ")
+			generateTypeReference(type.ActualType)
+			AppendLine()
+		}
+	}
+
+	override func generateEnumType(_ type: CGEnumTypeDefinition) {
+		generateTypePrefix(type)
+		Append("enum")
+		if let base = type.BaseType {
+			Append(" of ")
+			generateTypeReference(base)
+		}
+		AppendLine(" {")
+		incIndent()
+		for member in type.Members {
+			if let item = member as? CGEnumValueDefinition {
+				generateXmlDocumentationStatement(item.XmlDocumentation)
+				generateAttributes(item.Attributes, inline: true)
+				generateDeclaredName(item.Name)
+				if let value = item.Value {
+					Append(" = ")
+					generateExpression(value)
+				}
+				AppendLine(",")
+			}
+		}
+		decIndent()
+		AppendLine("}")
+	}
+
+	override func generateBlockType(_ type: CGBlockTypeDefinition) {
+		generateTypePrefix(type)
+		generateBlockSignature(type)
+		AppendLine(";")
+	}
+
+	private func generateBlockSignature(_ block: CGBlockTypeDefinition) {
+		Append("block(")
+		helpGenerateCommaSeparatedList(block.Parameters) { self.generateParameterDefinition($0) }
+		Append(")")
+		generateResult(block.ReturnType, ownership: nil)
+	}
+
+	override func generateInlineBlockTypeReference(_ type: CGInlineBlockTypeReference, ignoreNullability: Boolean = false) {
+		if let names = callbackNames {
+			let signature = captureOutput { self.generateBlockSignature(type.Block) }
+			if let name = names[signature] {
+				Append(name)
+			} else {
+				var name: String
+				repeat {
+					callbackIndex += 1
+					name = "Callback\(callbackIndex)"
+				} while currentUnit.Types.Any({ $0.Name == name })
+				names.Add(signature, name)
+				callbackDeclarations.Add("type \(name): public \(signature);")
+				Append(name)
+			}
+		} else {
+			// A standalone member preview has nowhere to declare another type.
+			Append("(")
+			generateBlockSignature(type.Block)
+			Append(")")
+		}
+		generateNullability(type, ignore: ignoreNullability)
+	}
+
+	override func generateNestedTypeDefinition(_ member: CGNestedTypeDefinition, type: CGTypeDefinition) {
+		generateTypeDefinition(member.`Type`)
+	}
+
+	private func generateTypeStart(_ type: CGClassOrStructTypeDefinition, isInterface: Boolean) {
+		generateTypePrefix(type)
 		if type.Partial { Append("partial ") }
 		if type.Abstract && !isInterface { Append("abstract ") }
+		if type is CGStructTypeDefinition { Append("/* imported struct */ ") }
 		Append(isInterface ? "interface" : "class")
 		if type.Ancestors.Count > 0 {
 			Append(" extends ")
@@ -91,6 +198,15 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 	}
 
 	override func generateClassTypeEnd(_ type: CGClassTypeDefinition) {
+		decIndent()
+		AppendLine("}")
+	}
+
+	override func generateStructTypeStart(_ type: CGStructTypeDefinition) {
+		generateTypeStart(type, isInterface: false)
+	}
+
+	override func generateStructTypeEnd(_ type: CGStructTypeDefinition) {
 		decIndent()
 		AppendLine("}")
 	}
@@ -121,7 +237,7 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 			return predefined.Kind == .Object || predefined.Kind == .Dynamic ||
 				predefined.Kind == .InstanceType || predefined.Kind == .Class
 		}
-		if type is CGArrayTypeReference { return true }
+		if type is CGArrayTypeReference || type is CGInlineBlockTypeReference { return true }
 		return type.IsClassType
 	}
 
@@ -183,6 +299,18 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 		Append(")")
 	}
 
+	private func generateResult(_ type: CGTypeReference?, ownership: CGOutgoingOwnershipKind?) {
+		if let result = type, !result.IsVoid {
+			Append(": ")
+			if let ownership = ownership {
+				generateOutgoingOwnership(ownership)
+			} else if requiresOwnership(result) {
+				generateOutgoingOwnership(.Retained)
+			}
+			generateTypeReference(result)
+		}
+	}
+
 	override func generateMethodDefinition(_ method: CGMethodDefinition, type: CGTypeDefinition) {
 		let isInterface = type is CGInterfaceTypeDefinition
 		if !isInterface { generateVisibility(method.Visibility) }
@@ -196,15 +324,7 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 		Append("method ")
 		generateDeclaredName(method.Name)
 		generateParameterGroups(method.Parameters, label: { $0.ExternalName }, emit: { self.generateParameterDefinition($0) })
-		if let result = method.ReturnType, !result.IsVoid {
-			Append(": ")
-			if let ownership = method.ResultOwnership {
-				generateOutgoingOwnership(ownership)
-			} else if requiresOwnership(result) {
-				generateOutgoingOwnership(.Retained)
-			}
-			generateTypeReference(result)
-		}
+		generateResult(method.ReturnType, ownership: method.ResultOwnership)
 		if !method.Static {
 			switch method.ReceiverMutation ?? CGReceiverMutationKind.Sometimes {
 				case .Never: Append(" mutates never")
@@ -278,18 +398,33 @@ public class CGMythCodeGenerator : CGCStyleCodeGenerator {
 
 	override func generatePropertyDefinition(_ property: CGPropertyDefinition, type: CGTypeDefinition) {
 		let propertyType = property.`Type` ?? CGPredefinedTypeReference.Object.NullableUnwrapped
-		assert(property.Parameters.Count == 0, "Myth indexed property generation is not implemented")
-		if property.IsShortcutProperty {
+		if property.Parameters.Count == 0 && property.IsShortcutProperty {
 			generateStorage("property", member: property, type: propertyType, initializer: property.Initializer, readonly: property.ReadOnly)
 			return
 		}
 
 		generateVisibility(property.Visibility)
 		if property.Static { Append("static ") }
-		Append("property ")
-		generateDeclaredName(property.Name)
+		if property.Parameters.Count > 0 {
+			if property.Default { Append("default ") }
+			Append("indexer ")
+			generateDeclaredName(property.Name)
+			Append("[")
+			helpGenerateCommaSeparatedList(property.Parameters) { self.generateParameterDefinition($0) }
+			Append("]")
+		} else {
+			Append("property ")
+			generateDeclaredName(property.Name)
+		}
 		Append(": ")
 		generateTypeReference(propertyType)
+		if definitionOnly {
+			Append(" {")
+			if !property.WriteOnly && (property.IsShortcutProperty || property.HasGetterMethod) { Append(" read;") }
+			if !property.ReadOnly && (property.IsShortcutProperty || property.SetExpression != nil || property.SetStatements != nil) { Append(" write;") }
+			AppendLine(" }")
+			return
+		}
 		AppendLine(" {")
 		incIndent()
 		if let getter = property.GetterMethodDefinition() {

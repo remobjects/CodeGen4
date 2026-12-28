@@ -2158,6 +2158,17 @@
 		}
 	}
 
+	internal final func captureOutput(_ generate: () -> ()) -> String {
+		let oldState = SaveState()
+		__try {
+			generate()
+			return currentCode.ToString()
+		}
+		__finally {
+			RestoreState(oldState)
+		}
+	}
+
 	private struct SavedState
 	{
 		var currentCode: StringBuilder!

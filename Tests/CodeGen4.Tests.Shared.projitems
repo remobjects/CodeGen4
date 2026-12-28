@@ -9,6 +9,7 @@
     <Import_RootNamespace>CodeGen4.Tests.Shared</Import_RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)MythPreviewTests.pas" />
     <Compile Include="$(MSBuildThisFileDirectory)NativeFieldTests.pas" />
   </ItemGroup>
 </Project>
