@@ -978,7 +978,7 @@ public __abstract class CGPascalCodeGenerator : CGCodeGenerator {
 						Append(":")
 					} else {
 						Append(".")
-						}
+					}
 				}
 				return false
 			}

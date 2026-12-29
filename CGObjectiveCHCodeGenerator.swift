@@ -171,6 +171,6 @@
 			}
 			generateIdentifier(property.Name)
 			AppendLine(";")
-		 }
+		}
 	}
 }

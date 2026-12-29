@@ -792,8 +792,8 @@ public class CGVisualBasicNetCodeGenerator : CGCodeGenerator {
 					}
 				}
 			}
-			 AppendLine(")")
-			 if let returnType = method.ReturnType, !returnType.IsVoid {
+			AppendLine(")")
+			if let returnType = method.ReturnType, !returnType.IsVoid {
 				Append(" As ")
 				generateTypeReference(returnType)
 			}
