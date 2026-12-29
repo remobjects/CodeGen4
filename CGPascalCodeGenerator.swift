@@ -1278,7 +1278,7 @@ public __abstract class CGPascalCodeGenerator : CGCodeGenerator {
 		} else if (x >= 32) && (x < 127) {
 			Append("'"+expression.Value+"'");
 		} else {
-			pascalGenerateUnicodeCode(expression.Value)
+			Append(pascalGenerateUnicodeCode(expression.Value))
 		}
 	}
 
